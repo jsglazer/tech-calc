@@ -17,7 +17,9 @@ struct DistributionTests {
     func infinitySentinel() throws {
         expectClose(try Fixture.real("normalcdf(-1E99,1E99)"), 1)
         // Anything past the sentinel is infinity too, not a very large finite bound.
-        expectClose(try Fixture.real("normalcdf(-1E100,1E100)"), 1)
+        expectClose(try Fixture.real("normalcdf(-9E99,9E99)"), 1)
+        // 1E100 is not a TI number at all.
+        expectTIError("normalcdf(-1E100,1E100)", .overflow)
         #expect(Distributions.resolveBound(1e99) == .infinity)
         #expect(Distributions.resolveBound(-1e99) == -.infinity)
         #expect(Distributions.resolveBound(1e98).isFinite)

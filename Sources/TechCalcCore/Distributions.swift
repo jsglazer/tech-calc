@@ -196,14 +196,42 @@ public enum Distributions {
 
     /// The TI's `binomcdf(` is the cumulative probability of *at most* `k` successes.
     public static func binomialCDF(trials n: Int, probability p: Double, successes k: Int) throws -> Double {
-        guard n >= 0, p >= 0, p <= 1 else { throw TIError.domain }
+        guard n >= 0, n <= RandomLimits.maximumBernoulliTrials, p >= 0, p <= 1 else { throw TIError.domain }
         if k < 0 { return 0 }
         if k >= n { return 1 }
-        var total = 0.0
-        for successes in 0...k {
-            total += try binomialPDF(trials: n, probability: p, successes: successes)
+        if p == 0 { return 1 }
+        if p == 1 { return 0 }
+
+        // Sum the tail that starts at `k` and runs away from the mean. Its terms only shrink, so
+        // the sum can stop once they no longer register: a few standard deviations, not `n` terms.
+        let odds = p / (1 - p)
+        if Double(k) <= Double(n) * p {
+            return Swift.min(1, shrinkingSum(
+                from: try binomialPDF(trials: n, probability: p, successes: k), steps: k
+            ) { step in
+                let successes = k - step
+                return Double(successes) / (Double(n - successes + 1) * odds)
+            })
         }
-        return Swift.min(1, total)
+        let upperTail = shrinkingSum(
+            from: try binomialPDF(trials: n, probability: p, successes: k + 1), steps: n - k - 1
+        ) { step in
+            let successes = k + 1 + step
+            return Double(n - successes) * odds / Double(successes + 1)
+        }
+        return Swift.max(0, 1 - upperTail)
+    }
+
+    /// `first` plus up to `steps` further terms, each the last one times `ratio(step)`.
+    private static func shrinkingSum(from first: Double, steps: Int, ratio: (Int) -> Double) -> Double {
+        var term = first
+        var total = first
+        for step in 0..<steps {
+            term *= ratio(step)
+            if term <= total * 1e-18 { break }
+            total += term
+        }
+        return total
     }
 
     public static func poissonPDF(mean: Double, successes k: Int) throws -> Double {

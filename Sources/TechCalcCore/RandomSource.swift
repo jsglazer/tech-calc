@@ -18,7 +18,7 @@ extension RandomSource {
     public func nextInteger(lower: Int, upper: Int) throws -> Int {
         guard lower <= upper else { throw TIError.domain }
         let span = Double(upper) - Double(lower) + 1
-        let offset = Int((nextUniform() * span).rounded(.down))
+        let offset = try (nextUniform() * span).rounded(.down).checkedInteger()
         return lower + Swift.min(offset, upper - lower)
     }
 

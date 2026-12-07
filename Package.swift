@@ -53,6 +53,15 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
+        ),
+
+        // The view model and the file-backed store; no view is rendered.
+        .testTarget(
+            name: "TechCalcUITests",
+            dependencies: ["TechCalcCore", "TechCalcUI"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
         )
     ]
 )

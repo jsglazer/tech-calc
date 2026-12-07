@@ -285,7 +285,11 @@ public struct Tokenizer: Sendable {
             }
         }
 
+        // `1.2.3` is a typo, not `1.2` times `.3`.
+        if index < characters.count, characters[index] == "." { throw TIError.syntax }
+
         guard let value = Double(text) else { throw TIError.syntax }
+        guard TIRange.isRepresentable(value) else { throw TIError.overflow }
         return (value, index - start)
     }
 }

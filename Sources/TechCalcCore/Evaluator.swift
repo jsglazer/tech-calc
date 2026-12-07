@@ -9,15 +9,31 @@ public struct Evaluator: Sendable {
     public var context: EvaluationContext
     /// The only source of randomness; injected so a seeded generator gives exact sequences.
     public let random: RandomSource
+    /// Set when the caller wants to be able to stop a long evaluation.
+    let cancellation: EvaluationCancellation?
 
-    public init(context: EvaluationContext = EvaluationContext(), random: RandomSource) {
+    public init(
+        context: EvaluationContext = EvaluationContext(),
+        random: RandomSource,
+        cancellation: EvaluationCancellation? = nil
+    ) {
         self.context = context
         self.random = random
+        self.cancellation = cancellation
     }
 
     // MARK: - Entry points
 
+    /// Every node's value is range-checked, not just the line's, because the TI overflows at the
+    /// operation that went out of range. It also means nothing out of range can be stored.
     public mutating func evaluate(_ expression: Expression) throws -> TIValue {
+        try cancellation?.check()
+        let value = try evaluateNode(expression)
+        try TIRange.check(value)
+        return value
+    }
+
+    private mutating func evaluateNode(_ expression: Expression) throws -> TIValue {
         switch expression {
         case .number(let value):
             return .real(value)
@@ -59,7 +75,10 @@ public struct Evaluator: Sendable {
             return try evaluateMatrixLiteral(rows)
 
         case .statVariable(let variable):
-            return .real(try context.statistics.value(of: variable))
+            // NaN marks a statistic the data does not determine, such as `Sx` of one value.
+            let statistic = try context.statistics.value(of: variable)
+            guard !statistic.isNaN else { throw TIError.undefined }
+            return .real(statistic)
 
         case .listVariable(let name):
             return .list(context.list(name))
@@ -120,8 +139,8 @@ public struct Evaluator: Sendable {
         let a = try lhs.asComplex
         let b = try rhs.asComplex
         switch op {
-        case .add: return .number(a + b)
-        case .subtract: return .number(a - b)
+        case .add: return .number(TIRange.sum(a, b))
+        case .subtract: return .number(TIRange.sum(a, -b))
         case .multiply: return .number(a * b)
         case .divide: return .number(try a / b)
         case .power: return .number(try Complex.pow(a, b))
@@ -223,7 +242,9 @@ public struct Evaluator: Sendable {
             let a = try values[0].asInteger, b = try values[1].asInteger
             let divisor = try greatestCommonDivisor(a, b)
             if divisor == 0 { return .real(0) }
-            return .real(Double(Swift.abs(a / divisor * b)))
+            let (product, overflowed) = (a / divisor).multipliedReportingOverflow(by: b)
+            guard !overflowed else { throw TIError.overflow }
+            return .real(Swift.abs(Double(product)))
         case .remainder:
             let divisor = try real(values, 1)
             guard divisor != 0 else { throw TIError.divideByZero }
@@ -235,8 +256,7 @@ public struct Evaluator: Sendable {
             return .real(try fallingFactorial(n: n, r: r))
         case .combinations:
             let (n, r) = try countArguments(values)
-            let numerator = try fallingFactorial(n: n, r: r)
-            return .real(numerator / (try factorial(Double(r))))
+            return .real(try binomialCoefficient(n: n, r: r))
         case .factorial: return .real(try factorial(try real(values, 0)))
         case .random: return .real(random.nextUniform())
         case .randomInteger:
@@ -264,10 +284,10 @@ public struct Evaluator: Sendable {
             return .real(Foundation.atan2(y, x) / context.mode.radiansPerUnit)
         case .toRectangularX:
             let r = try real(values, 0), theta = try real(values, 1) * context.mode.radiansPerUnit
-            return .real(r * Foundation.cos(theta))
+            return .real(r * TIRange.cos(theta))
         case .toRectangularY:
             let r = try real(values, 0), theta = try real(values, 1) * context.mode.radiansPerUnit
-            return .real(r * Foundation.sin(theta))
+            return .real(r * TIRange.sin(theta))
 
         // TEST LOGIC
         case .logicalAnd: return .real(try isTrue(values, 0) && (try isTrue(values, 1)) ? 1 : 0)
@@ -393,12 +413,27 @@ public struct Evaluator: Sendable {
         return (n, r)
     }
 
+    /// `n nPr r`. The product is at least `r!`, so it leaves the TI's range — and the loop —
+    /// within 70 steps however large the arguments are.
     private func fallingFactorial(n: Int, r: Int) throws -> Double {
         var product = 1.0
         for step in 0..<r {
             product *= Double(n - step)
+            guard TIRange.isRepresentable(product) else { throw TIError.overflow }
         }
         return product
+    }
+
+    /// `n nCr r`, over the shorter side of the symmetry. Each partial product is itself a binomial
+    /// coefficient of at least `2^step`, so this too overflows out of the loop, within 333 steps.
+    private func binomialCoefficient(n: Int, r: Int) throws -> Double {
+        let shorter = Swift.min(r, n - r)
+        var coefficient = 1.0
+        for step in 0..<shorter {
+            coefficient = coefficient * Double(n - step) / Double(step + 1)
+            guard TIRange.isRepresentable(coefficient) else { throw TIError.overflow }
+        }
+        return coefficient
     }
 
     /// Non-negative integers, plus the half-integers the TI accepts via the gamma function.

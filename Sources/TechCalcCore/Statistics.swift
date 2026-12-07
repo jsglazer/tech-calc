@@ -97,7 +97,7 @@ public enum Statistics {
             guard frequency >= 0, frequency == frequency.rounded(), frequency < 1e6 else {
                 throw TIError.domain
             }
-            expanded.append(contentsOf: Array(repeating: value, count: Int(frequency)))
+            expanded.append(contentsOf: Array(repeating: value, count: try frequency.checkedInteger()))
         }
         guard !expanded.isEmpty else { throw TIError.invalidDimension }
         return expanded

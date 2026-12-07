@@ -16,6 +16,11 @@ public enum TIError: Error, Equatable, Sendable {
     case noSignChange
     case iterations
     case undefined
+    case overflow
+    /// The line nests or chains too deeply to evaluate on a bounded stack.
+    case memory
+    /// The evaluation was stopped with the ON key.
+    case breakKey
     case unsupportedSchemaVersion(Int)
 
     /// The name the TI-84 displays, used verbatim by fixtures and by the history rows.
@@ -32,6 +37,9 @@ public enum TIError: Error, Equatable, Sendable {
         case .noSignChange: "ERR:NO SIGN CHNG"
         case .iterations: "ERR:ITERATIONS"
         case .undefined: "ERR:UNDEFINED"
+        case .overflow: "ERR:OVERFLOW"
+        case .memory: "ERR:MEMORY"
+        case .breakKey: "ERR:BREAK"
         case .unsupportedSchemaVersion: "ERR:VERSION"
         }
     }

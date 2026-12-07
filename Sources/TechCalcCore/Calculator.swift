@@ -45,9 +45,9 @@ public struct Calculator: Sendable {
     /// Evaluates one input line and records it in the history, exactly as pressing ENTER does.
     /// Errors are recorded as rows rather than thrown, because the TI shows them on screen.
     @discardableResult
-    public mutating func enter(_ input: String) -> HistoryEntry {
+    public mutating func enter(_ input: String, cancellation: EvaluationCancellation? = nil) -> HistoryEntry {
         do {
-            let value = try evaluate(input)
+            let value = try evaluate(input, cancellation: cancellation)
             let display = displayString(for: value.result, conversion: value.conversion)
             context.ans = TIValueSnapshot(value.result)
             return history.append(input: input, result: context.ans, display: display)
@@ -59,9 +59,11 @@ public struct Calculator: Sendable {
     }
 
     /// Evaluates without recording, for callers that only want the value (`MODE` previews, tests).
-    public mutating func evaluate(_ input: String) throws -> (result: TIValue, conversion: FunctionID?) {
+    public mutating func evaluate(
+        _ input: String, cancellation: EvaluationCancellation? = nil
+    ) throws -> (result: TIValue, conversion: FunctionID?) {
         let parsed = try Parser.parse(input)
-        var evaluator = Evaluator(context: context, random: random)
+        var evaluator = Evaluator(context: context, random: random, cancellation: cancellation)
         let result = try evaluator.evaluate(parsed.expression)
         context = evaluator.context
 

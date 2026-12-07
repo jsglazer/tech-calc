@@ -5,6 +5,18 @@ public struct ParseResult: Equatable, Sendable {
     public let expression: Expression
     /// True when the parser supplied closing parentheses the user omitted, as the TI does on ENTER.
     public let autoClosedParentheses: Bool
+    /// Levels in the expression tree, so a caller that recurses over it can decline a deep one.
+    public let depth: Int
+}
+
+/// Bounds on the shape of a parsed line. The parser, the evaluator and the renderers all recurse,
+/// so without them a long enough pasted line overflows the stack.
+public enum ParserLimits {
+    /// How many parentheses, calls, signs or right-associative operators may be open at once.
+    public static let maximumNesting = 256
+    /// How many levels the tree may have. A flat `1+1+1+…` nests nothing but is one level deeper
+    /// per term, so this is the larger of the two.
+    public static let maximumDepth = 1000
 }
 
 /// A Pratt (precedence-climbing) parser over the token stream.
@@ -27,13 +39,13 @@ public struct Parser: Sendable {
         let tokens = try Tokenizer().tokenize(source)
         var parser = ParserState(tokens: tokens)
         let expression = try parser.parseLine()
-        return ParseResult(expression: expression, autoClosedParentheses: parser.autoClosedParentheses)
+        return ParseResult(expression: expression, autoClosedParentheses: parser.autoClosedParentheses, depth: parser.depth)
     }
 
     public func parse() throws -> ParseResult {
         var parser = ParserState(tokens: tokens)
         let expression = try parser.parseLine()
-        return ParseResult(expression: expression, autoClosedParentheses: parser.autoClosedParentheses)
+        return ParseResult(expression: expression, autoClosedParentheses: parser.autoClosedParentheses, depth: parser.depth)
     }
 }
 
@@ -41,6 +53,10 @@ private struct ParserState {
     let tokens: [Token]
     var position = 0
     var autoClosedParentheses = false
+    /// Live `parseExpression` calls.
+    private var nesting = 0
+    /// Tree depth of the expression most recently returned.
+    private(set) var depth = 0
 
     init(tokens: [Token]) {
         self.tokens = tokens
@@ -128,6 +144,8 @@ private struct ParserState {
     /// `{1,2,3}`. An unclosed brace auto-closes, as ENTER does with parentheses.
     private mutating func parseListLiteral() throws -> Expression {
         advance()
+        var deepest = 0
+        defer { depth = deepest + 1 }
         var elements: [Expression] = []
         if case .rightBrace = current {
             advance()
@@ -135,6 +153,7 @@ private struct ParserState {
         }
         while true {
             elements.append(try parseExpression(minimumBindingPower: 0))
+            deepest = Swift.max(deepest, depth)
             if case .comma = current {
                 advance()
                 continue
@@ -148,6 +167,8 @@ private struct ParserState {
     /// `[[1,2][3,4]]`, with the comma between rows the TI also accepts.
     private mutating func parseMatrixLiteral() throws -> Expression {
         advance()
+        var deepest = 0
+        defer { depth = deepest + 1 }
         var rows: [[Expression]] = []
         while true {
             guard case .leftBracket = current else { throw TIError.syntax }
@@ -155,6 +176,7 @@ private struct ParserState {
             var row: [Expression] = []
             while true {
                 row.append(try parseExpression(minimumBindingPower: 0))
+                deepest = Swift.max(deepest, depth)
                 if case .comma = current {
                     advance()
                     continue
@@ -186,9 +208,18 @@ private struct ParserState {
     }
 
     mutating func parseExpression(minimumBindingPower: Int) throws -> Expression {
+        nesting += 1
+        defer { nesting -= 1 }
+        guard nesting <= ParserLimits.maximumNesting else { throw TIError.memory }
+
         var left = try parsePrefix()
+        var leftDepth = depth
+        defer { depth = leftDepth }
 
         loop: while let token = current {
+            // Each pass wraps `left` in one more node, over a right-hand side that leaves its own
+            // depth in `depth`. A postfix mark has no right-hand side, hence the reset.
+            depth = 0
             switch token {
             case .binaryOperator(let op):
                 let power = op.bindingPower
@@ -223,6 +254,7 @@ private struct ParserState {
                 var subscripts: [Expression] = []
                 while true {
                     subscripts.append(try parseExpression(minimumBindingPower: 0))
+                    leftDepth = Swift.max(leftDepth, depth)
                     if case .comma = current {
                         advance()
                         continue
@@ -242,6 +274,8 @@ private struct ParserState {
                 )
                 left = .binary(.multiply, left, right)
             }
+            leftDepth = Swift.max(leftDepth, depth) + 1
+            guard leftDepth <= ParserLimits.maximumDepth else { throw TIError.memory }
         }
 
         return left
@@ -249,6 +283,7 @@ private struct ParserState {
 
     private mutating func parsePrefix() throws -> Expression {
         guard let token = current else { throw TIError.syntax }
+        depth = 1
 
         switch token {
         case .number(let value):
@@ -268,13 +303,11 @@ private struct ParserState {
             return .constant(id)
 
         case .negation:
-            advance()
-            return .negation(try parseExpression(minimumBindingPower: BindingPower.negation))
+            return try parseNegation()
 
         case .binaryOperator(.subtract):
             // The subtraction key in prefix position reads as negation, as on the TI.
-            advance()
-            return .negation(try parseExpression(minimumBindingPower: BindingPower.negation))
+            return try parseNegation()
 
         case .leftParenthesis:
             advance()
@@ -309,6 +342,13 @@ private struct ParserState {
         }
     }
 
+    private mutating func parseNegation() throws -> Expression {
+        advance()
+        let operand = try parseExpression(minimumBindingPower: BindingPower.negation)
+        depth += 1
+        return .negation(operand)
+    }
+
     /// Arguments of a prefix call. Arity is checked against the catalog here, so the parser never
     /// spells a function's name or its argument count itself.
     private mutating func parseArguments(for id: FunctionID) throws -> [Expression] {
@@ -316,12 +356,15 @@ private struct ParserState {
         guard case .leftParenthesis = current else { throw TIError.syntax }
         advance()
 
+        var deepest = 0
+        defer { depth = deepest + 1 }
         var arguments: [Expression] = []
         if case .rightParenthesis = current {
             advance()
         } else {
             while true {
                 arguments.append(try parseExpression(minimumBindingPower: 0))
+                deepest = Swift.max(deepest, depth)
                 if case .comma = current {
                     advance()
                     continue

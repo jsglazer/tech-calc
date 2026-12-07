@@ -10,12 +10,16 @@ public protocol StorageProvider: AnyObject, Sendable {
     func loadDocumentData() throws -> Data?
     /// Replaces the stored bytes. Conformers that touch a filesystem must write atomically.
     func saveDocumentData(_ data: Data) throws
+    /// Moves a document that could not be read out of the way, so the next save does not replace
+    /// the only copy of it. Does nothing when there is no document.
+    func setAsideUnreadableDocument() throws
 }
 
 /// The default provider: keeps the document in memory, so tests never touch a disk.
 public final class InMemoryStorageProvider: StorageProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var storedData: Data?
+    private var setAsideData: [Data] = []
 
     public init(initialData: Data? = nil) {
         self.storedData = initialData
@@ -31,6 +35,21 @@ public final class InMemoryStorageProvider: StorageProvider, @unchecked Sendable
         lock.lock()
         defer { lock.unlock() }
         storedData = data
+    }
+
+    public func setAsideUnreadableDocument() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = storedData else { return }
+        setAsideData.append(data)
+        storedData = nil
+    }
+
+    /// The documents set aside so far, oldest first.
+    public var unreadableDocuments: [Data] {
+        lock.lock()
+        defer { lock.unlock() }
+        return setAsideData
     }
 }
 
@@ -115,7 +134,28 @@ public struct DocumentStore: Sendable {
         let encoder = JSONEncoder()
         // Sorted keys keep the bytes identical across runs, so a roundtrip test can compare data.
         encoder.outputFormatting = [.sortedKeys]
+        // The evaluator refuses a non-finite number, but the editors write values directly. By
+        // default one such value makes the encoder reject the whole document.
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(
+            positiveInfinity: positiveInfinityText, negativeInfinity: negativeInfinityText, nan: nanText
+        )
         return encoder
+    }
+
+    public static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(
+            positiveInfinity: positiveInfinityText, negativeInfinity: negativeInfinityText, nan: nanText
+        )
+        return decoder
+    }
+
+    private static let positiveInfinityText = "Infinity"
+    private static let negativeInfinityText = "-Infinity"
+    private static let nanText = "NaN"
+
+    public func setAsideUnreadableDocument() throws {
+        try provider.setAsideUnreadableDocument()
     }
 
     /// The stored document, migrated on read; a fresh document when nothing is stored yet.
@@ -124,7 +164,7 @@ public struct DocumentStore: Sendable {
             return CalculatorDocument()
         }
         do {
-            return try JSONDecoder().decode(CalculatorDocument.self, from: data)
+            return try Self.makeDecoder().decode(CalculatorDocument.self, from: data)
         } catch let error as TIError {
             throw error
         } catch {

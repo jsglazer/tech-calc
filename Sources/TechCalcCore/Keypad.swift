@@ -47,6 +47,8 @@ public enum KeypadEffect: Equatable, Sendable {
     case toggleInsertMode
     case move(KeypadCursor)
     case open(KeypadDestination)
+    /// `ON`: stop the evaluation in progress.
+    case breakEvaluation
     case unavailable
 
     /// The text this face inserts, or `nil` when it does something else.
@@ -507,7 +509,7 @@ public enum KeypadLayout {
         // MARK: Row 10 — on, 0, the decimal point, negate, enter.
         keys.append(KeypadKey(
             id: "on", row: 10, column: 1, style: .navigation,
-            primaryFace: .inert("on"), secondFace: .inert("off")
+            primaryFace: KeyFace("on", .breakEvaluation), secondFace: .inert("off")
         ))
         keys.append(KeypadKey(
             id: "digit-0", row: 10, column: 2, style: .digit,

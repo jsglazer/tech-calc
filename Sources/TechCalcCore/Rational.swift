@@ -36,8 +36,7 @@ public struct Rational: Equatable, Sendable {
         // what a denominator below 10000 can require.
         for _ in 0..<64 {
             let whole = remainder.rounded(.down)
-            guard whole.isFinite, Swift.abs(whole) < 1e15 else { return nil }
-            let a = Int(whole)
+            guard Swift.abs(whole) < 1e15, let a = Int(exactly: whole) else { return nil }
 
             let nextH = a * h + hPrev
             let nextK = a * k + kPrev

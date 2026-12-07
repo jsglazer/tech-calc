@@ -252,7 +252,8 @@ public enum Finance {
             guard frequency >= 0, frequency == frequency.rounded(), frequency.isFinite else {
                 throw TIError.domain
             }
-            let repeats = Int(frequency)
+            guard frequency <= Double(maximumPeriods) else { throw TIError.invalidDimension }
+            let repeats = try frequency.checkedInteger()
             guard expanded.count + repeats <= maximumPeriods else { throw TIError.invalidDimension }
             expanded.append(contentsOf: Array(repeating: flow, count: repeats))
         }
@@ -404,11 +405,12 @@ public enum Finance {
         init(_ entered: Double) throws {
             guard entered.isFinite, entered > 0 else { throw TIError.domain }
             // MM.DDYY: the integer part is the month, the four fractional digits are DDYY.
-            let month = Int(entered.rounded(.down))
+            let month = try entered.rounded(.down).checkedInteger()
             let fraction = ((entered - Double(month)) * 10_000).rounded()
             guard month >= 1, month <= 12, fraction >= 0, fraction <= 9999 else { throw TIError.domain }
-            let day = Int(fraction) / 100
-            let twoDigitYear = Int(fraction) % 100
+            let dayAndYear = try fraction.checkedInteger()
+            let day = dayAndYear / 100
+            let twoDigitYear = dayAndYear % 100
             // The TI's window is 1950-2049, so a two-digit year has one reading.
             let year = twoDigitYear >= 50 ? 1900 + twoDigitYear : 2000 + twoDigitYear
             guard day >= 1, day <= Self.daysInMonth(month: month, year: year) else { throw TIError.domain }

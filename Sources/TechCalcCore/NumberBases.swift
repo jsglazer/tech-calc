@@ -25,8 +25,8 @@ public enum NumberBases {
     /// range of this width is `ERR:DOMAIN` rather than a silently truncated answer.
     public static let bitWidth = 32
 
-    static let upperBound = Double(Int64(1) << (bitWidth - 1))          // 2^31
-    static let lowerBound = -Double(Int64(1) << (bitWidth - 1))         // -2^31
+    static let upperBound = Double(UInt64(1) << (bitWidth - 1))         // 2^31
+    static let lowerBound = -Double(UInt64(1) << (bitWidth - 1))         // -2^31
 
     /// A real value as the 32-bit integer the bitwise and base operations act on.
     ///
@@ -34,8 +34,10 @@ public enum NumberBases {
     /// is one rule rather than one per operation.
     public static func integer(_ value: Double) throws -> Int64 {
         guard value.isFinite, value == value.rounded() else { throw TIError.domain }
-        guard value >= lowerBound, value < upperBound else { throw TIError.domain }
-        return Int64(value)
+        guard value >= lowerBound, value < upperBound, let integer = Int64(exactly: value) else {
+            throw TIError.domain
+        }
+        return integer
     }
 
     /// The unsigned two's-complement pattern of a value, which is what a base other than ten
@@ -98,7 +100,7 @@ public enum NumberBases {
             guard magnitude < (UInt64(1) << UInt64(bitWidth)) else { continue }
             let signed = magnitude >= (UInt64(1) << UInt64(bitWidth - 1))
                 ? Int64(bitPattern: magnitude &- (UInt64(1) << UInt64(bitWidth)))
-                : Int64(magnitude)
+                : Int64(bitPattern: magnitude)
             return (Double(signed), length)
         }
         return nil

@@ -36,11 +36,11 @@ public enum MatrixMath {
     // MARK: - Elementwise and product
 
     public static func add(_ a: TIMatrix, _ b: TIMatrix) throws -> TIMatrix {
-        try combine(a, b, +)
+        try combine(a, b) { TIRange.sum($0, $1) }
     }
 
     public static func subtract(_ a: TIMatrix, _ b: TIMatrix) throws -> TIMatrix {
-        try combine(a, b, -)
+        try combine(a, b) { TIRange.sum($0, -$1) }
     }
 
     private static func combine(
@@ -80,10 +80,14 @@ public enum MatrixMath {
             return try power(try inverse(matrix), -exponent)
         }
         var result = try identity(size: matrix.rows)
-        // Exponents are small (TI matrices are at most 10x10), so repeated multiplication is
-        // both clear and bounded by the exponent itself.
-        for _ in 0..<exponent {
-            result = try multiply(result, matrix)
+        // By repeated squaring, so the work grows with the exponent's bit count: a mistyped
+        // `[A]^1E14` answers at once instead of looping where the ON key cannot reach it.
+        var square = matrix
+        var remaining = exponent
+        while remaining > 0 {
+            if remaining % 2 == 1 { result = try multiply(result, square) }
+            remaining /= 2
+            if remaining > 0 { square = try multiply(square, square) }
         }
         return result
     }

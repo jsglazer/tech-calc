@@ -205,7 +205,7 @@ public enum StatForms {
     public static func run(
         _ id: FunctionID, values: StatFormValues, context: EvaluationContext
     ) throws -> StatFormReport {
-        let alternative = try Alternative(code: Int(values[.alternative].rounded()))
+        let alternative = try Alternative(code: try values[.alternative].rounded().checkedInteger())
         let pooled = values[.pooled] != 0
         let level = values[.confidenceLevel]
 

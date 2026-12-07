@@ -44,6 +44,20 @@ public final class CalculatorModel {
     /// The TVM solver screen's last error, shown in place of a result.
     public private(set) var financeErrorName: String?
 
+    /// True from ENTER until the result is in. The calculator must not change underneath an
+    /// evaluation, because the result replaces it, so every other write waits for this to clear.
+    public private(set) var isEvaluating = false
+    @ObservationIgnored private var cancellation: EvaluationCancellation?
+    /// The evaluation in progress or last finished, for a caller that needs to wait for it.
+    @ObservationIgnored private(set) var evaluation: Task<Void, Never>?
+
+    /// Why the last save failed; cleared by the next one that succeeds.
+    private var saveFailure: String?
+    /// What happened to a saved document that could not be read at launch.
+    private var loadNotice: String?
+    /// The storage problem to show, if there is one.
+    public var storageNotice: String? { saveFailure ?? loadNotice }
+
     private let store: DocumentStore?
 
     public init(calculator: Calculator, store: DocumentStore? = nil) {
@@ -54,12 +68,36 @@ public final class CalculatorModel {
     /// The app's standard wiring: a seeded generator and a file-backed document.
     public static func makeDefault() -> CalculatorModel {
         let random = SeededRandomSource(seed: 0x5445_4348_4341_4C43)
-        guard let provider = try? FileStorageProvider.applicationSupport() else {
-            return CalculatorModel(calculator: Calculator(random: random))
+        do {
+            return load(from: DocumentStore(provider: try FileStorageProvider.applicationSupport()), random: random)
+        } catch {
+            let model = CalculatorModel(calculator: Calculator(random: random))
+            model.loadNotice = "Nothing will be saved: \(error.localizedDescription)"
+            return model
         }
-        let store = DocumentStore(provider: provider)
-        let calculator = (try? Calculator.loaded(from: store, random: random)) ?? Calculator(random: random)
-        return CalculatorModel(calculator: calculator, store: store)
+    }
+
+    /// Opens the stored document. One that cannot be read is set aside before the store is used
+    /// again; if even that fails the store is dropped, so the first ENTER cannot overwrite it.
+    static func load(from store: DocumentStore, random: RandomSource) -> CalculatorModel {
+        if let calculator = try? Calculator.loaded(from: store, random: random) {
+            return CalculatorModel(calculator: calculator, store: store)
+        }
+        let model: CalculatorModel
+        do {
+            try store.setAsideUnreadableDocument()
+            model = CalculatorModel(calculator: Calculator(random: random), store: store)
+            model.loadNotice = "The saved calculator could not be read. It was kept as a .bad file and a new one started."
+        } catch {
+            model = CalculatorModel(calculator: Calculator(random: random))
+            model.loadNotice = "The saved calculator could not be read or backed up, so nothing will be saved."
+        }
+        return model
+    }
+
+    public func dismissStorageNotice() {
+        saveFailure = nil
+        loadNotice = nil
     }
 
     public var entries: [HistoryEntry] { calculator.history.entries }
@@ -67,7 +105,11 @@ public final class CalculatorModel {
     public var modifier: KeypadModifier { keypad.modifier }
     public var mode: CalculatorMode {
         get { calculator.mode }
-        set { calculator.mode = newValue; persist() }
+        set {
+            guard !isEvaluating else { return }
+            calculator.mode = newValue
+            persist()
+        }
     }
 
     // MARK: - Input
@@ -118,6 +160,8 @@ public final class CalculatorModel {
             move(cursor)
         case .open(let destination):
             screen = Screen(destination)
+        case .breakEvaluation:
+            cancelEvaluation()
         case .unavailable:
             unavailableKeyLabel = face.label
         }
@@ -152,15 +196,48 @@ public final class CalculatorModel {
         unavailableKeyLabel = nil
     }
 
-    /// ENTER.
+    /// ENTER. The line is evaluated off the main actor, so a long one leaves the app responsive
+    /// and can be stopped. Pressed during an evaluation it does nothing, and the line stays put.
     public func submit() {
         let input = buffer.text
-        guard !input.isEmpty else { return }
-        calculator.enter(input)
+        guard !input.isEmpty, !isEvaluating else { return }
         buffer.clear()
         keypad.clear()
         recallIndex = -1
-        persist()
+
+        let cancellation = EvaluationCancellation()
+        self.cancellation = cancellation
+        isEvaluating = true
+        evaluation = Task {
+            calculator = await Self.entering(input, into: calculator, cancellation: cancellation)
+            isEvaluating = false
+            persist()
+        }
+    }
+
+    /// ON: stops the evaluation in progress, which then reports `ERR:BREAK`.
+    public func cancelEvaluation() {
+        cancellation?.cancel()
+    }
+
+    /// The evaluator recurses as deep as the expression does, and a pooled task thread has only
+    /// 512 KB of stack, so each line gets a thread of its own with room for the deepest one. At the parser's limits
+    /// a release build needs under 2 MB and a debug build about 16 MB; unused stack costs nothing.
+    private nonisolated static let evaluationStackSize = 64 << 20
+
+    private nonisolated static func entering(
+        _ input: String, into calculator: Calculator, cancellation: EvaluationCancellation
+    ) async -> Calculator {
+        await withCheckedContinuation { continuation in
+            let thread = Thread {
+                var updated = calculator
+                updated.enter(input, cancellation: cancellation)
+                continuation.resume(returning: updated)
+            }
+            thread.stackSize = evaluationStackSize
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
     }
 
     /// `2ND ENTRY`: step back through previous inputs.
@@ -186,6 +263,7 @@ public final class CalculatorModel {
     }
 
     public func clearHistory() {
+        guard !isEvaluating else { return }
         calculator.clearHistory()
         persist()
     }
@@ -234,6 +312,7 @@ public final class CalculatorModel {
     }
 
     public func setList(_ name: ListName, values: [Double]) {
+        guard !isEvaluating else { return }
         calculator.lists[name] = TIList(reals: values)
         persist()
     }
@@ -245,7 +324,7 @@ public final class CalculatorModel {
     /// Resizing and editing both go through `TIMatrix`, whose 1-based accessor is the single
     /// index boundary; the editor never indexes storage itself.
     public func resizeMatrix(_ name: MatrixName, rows: Int, columns: Int) {
-        guard let resized = try? TIMatrix(rows: rows, columns: columns) else { return }
+        guard !isEvaluating, let resized = try? TIMatrix(rows: rows, columns: columns) else { return }
         var updated = resized
         if let existing = calculator.matrices[name] {
             for row in 1...rows where row <= existing.rows {
@@ -260,7 +339,7 @@ public final class CalculatorModel {
     }
 
     public func setMatrixElement(_ name: MatrixName, row: Int, column: Int, to value: Double) {
-        guard var matrix = calculator.matrices[name] else { return }
+        guard !isEvaluating, var matrix = calculator.matrices[name] else { return }
         try? matrix.set(tiRow: row, tiColumn: column, to: Complex(value))
         calculator.matrices[name] = matrix
         persist()
@@ -270,12 +349,17 @@ public final class CalculatorModel {
 
     public var finance: FinanceVariables {
         get { calculator.context.finance }
-        set { calculator.context.finance = newValue; persist() }
+        set {
+            guard !isEvaluating else { return }
+            calculator.context.finance = newValue
+            persist()
+        }
     }
 
     /// Solves for one field. The screen chooses the unknown; `Finance` does every bit of the
     /// arithmetic and owns the only mapping from an unknown to a solve.
     public func solveTVM(for field: TVMField) {
+        guard !isEvaluating else { return }
         do {
             calculator.context.finance = try Finance.solve(for: field, calculator.context.finance)
             financeErrorName = nil
@@ -292,6 +376,7 @@ public final class CalculatorModel {
     /// Runs a form. The result rows are the procedure's own published variables, so the screen and
     /// the entry line report the same numbers.
     public func runForm(_ id: FunctionID) {
+        guard !isEvaluating else { return }
         do {
             let report = try StatForms.run(id, values: formValues, context: calculator.context)
             formReport = report
@@ -315,6 +400,11 @@ public final class CalculatorModel {
 
     private func persist() {
         guard let store else { return }
-        try? calculator.save(to: store)
+        do {
+            try calculator.save(to: store)
+            saveFailure = nil
+        } catch {
+            saveFailure = "Not saved: \(error.localizedDescription)"
+        }
     }
 }

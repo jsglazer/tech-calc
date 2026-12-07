@@ -158,6 +158,22 @@ struct CoreConventionTests {
         #expect(Finance.maximumPeriods > 0)
     }
 
+    @Test("No unchecked Double-to-integer conversion: `Int(x)` traps on a large or non-finite x")
+    func integerConversionsAreChecked() throws {
+        // A source scan cannot see types, so every `Int(…)`/`Int64(…)` has to use a form that
+        // either cannot take a Double or cannot trap on one.
+        let allowed = ["exactly:", "bitPattern:", "truncatingIfNeeded:"]
+        try Self.scanCore { name, source in
+            for line in source.split(separator: "\n") {
+                for match in line.matches(of: /\b(?:Int|Int8|Int16|Int32|Int64)\(/) {
+                    let argument = line[match.range.upperBound...]
+                    let isChecked = allowed.contains { argument.hasPrefix($0) } || argument.contains("radix:")
+                    #expect(isChecked, "\(name): \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+    }
+
     @Test("The base prefixes are declared only in NumberBases.swift")
     func basePrefixesLiveInOnePlace() throws {
         // The tokenizer reads the entry prefixes and the renderer writes them; neither spells one.

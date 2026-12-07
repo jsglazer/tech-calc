@@ -8,6 +8,10 @@ import Foundation
 public struct TypesetBuilder: Sendable {
     public let formatter: DisplayFormatter
 
+    /// Past this many levels the pane shows the line as typed. The view tree is as deep as the
+    /// expression, and SwiftUI needs far more stack per level than the evaluator does.
+    public static let maximumDepth = 64
+
     public init(formatter: DisplayFormatter = DisplayFormatter()) {
         self.formatter = formatter
     }
@@ -18,10 +22,10 @@ public struct TypesetBuilder: Sendable {
         node(expression, minimumBindingPower: 0)
     }
 
-    /// The typeset shape of an entry line, or `nil` when it does not parse — in which case the
+    /// The typeset shape of an entry line, or `nil` when it does not parse or nests too deeply — in which case the
     /// pane falls back to showing the text as typed.
     public func node(forInput input: String) -> TypesetNode? {
-        guard let parsed = try? Parser.parse(input) else { return nil }
+        guard let parsed = try? Parser.parse(input), parsed.depth <= Self.maximumDepth else { return nil }
         return node(for: parsed.expression)
     }
 

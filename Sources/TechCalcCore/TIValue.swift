@@ -13,6 +13,16 @@ public struct TIList: Equatable, Hashable, Sendable, Codable {
         self.values = Array(repeating: value, count: Swift.max(0, count))
     }
 
+    private enum CodingKeys: String, CodingKey { case values }
+
+    /// A stored list is held to the same length cap as an entered one.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let values = try container.decode([Complex].self, forKey: .values)
+        guard values.count <= TILimits.maxListLength else { throw TIError.invalidDimension }
+        self.init(values)
+    }
+
     public var count: Int { values.count }
 
     /// 1-based element access, as written in TI syntax (`L1(1)` is the first element).
@@ -66,6 +76,19 @@ public struct TIMatrix: Equatable, Hashable, Sendable, Codable {
         self.rows = rows
         self.columns = columns
         self.values = values
+    }
+
+    private enum CodingKeys: String, CodingKey { case rows, columns, values }
+
+    /// Decodes through the validating initializer, so a damaged document cannot produce a matrix
+    /// whose storage does not match its dimensions.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            rows: try container.decode(Int.self, forKey: .rows),
+            columns: try container.decode(Int.self, forKey: .columns),
+            values: try container.decode([Complex].self, forKey: .values)
+        )
     }
 
     /// 1-based element access, as written in TI syntax (`[A](1,1)` is the top-left element).
@@ -139,7 +162,7 @@ public enum TIValue: Equatable, Hashable, Sendable {
         get throws {
             let x = try asReal
             guard x.isFinite, x == x.rounded(), Swift.abs(x) < 1e15 else { throw TIError.domain }
-            return Int(x)
+            return try x.checkedInteger()
         }
     }
 

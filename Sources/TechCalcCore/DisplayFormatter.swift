@@ -75,13 +75,14 @@ public struct DisplayFormatter: Sendable {
         let exponent = Self.decimalExponent(of: rounded)
         switch mode.notation {
         case .scientific:
-            return scientificString(rounded, exponent: exponent)
+            return normalizedScientificString(rounded, exponent: exponent, exponentStep: 1)
         case .engineering:
-            let engineeringExponent = Int((Double(exponent) / 3).rounded(.down)) * 3
-            return scientificString(rounded, exponent: engineeringExponent)
+            // Floored, not truncated: `%` takes the sign of the dividend.
+            let engineeringExponent = exponent - ((exponent % 3) + 3) % 3
+            return normalizedScientificString(rounded, exponent: engineeringExponent, exponentStep: 3)
         case .normal:
             if exponent >= Self.normalUpperExponent || exponent <= Self.normalLowerExponent {
-                return scientificString(rounded, exponent: exponent)
+                return normalizedScientificString(rounded, exponent: exponent, exponentStep: 1)
             }
             return Self.stripLeadingZero(fixedPointString(rounded, exponent: exponent))
         }
@@ -107,18 +108,33 @@ public struct DisplayFormatter: Sendable {
 
     /// `mantissa E exponent`, with the mantissa scaled so SCI gives one integer digit and ENG
     /// gives one to three.
-    private func scientificString(_ value: Double, exponent: Int) -> String {
+    ///
+    /// Formatting can round a mantissa up to the next power of ten — `9.999` at two places, or a
+    /// scaling that landed a hair under 10 — so the exponent is settled on the formatted text.
+    private func normalizedScientificString(_ value: Double, exponent: Int, exponentStep: Int) -> String {
+        let text = mantissaString(value, exponent: exponent)
+        let limit = exponentStep == 1 ? 10.0 : 1000.0
+        guard let shown = Double(text), Swift.abs(shown) >= limit else {
+            return scientificString(mantissa: text, exponent: exponent)
+        }
+        let nextExponent = exponent + exponentStep
+        return scientificString(mantissa: mantissaString(value, exponent: nextExponent), exponent: nextExponent)
+    }
+
+    private func scientificString(mantissa: String, exponent: Int) -> String {
+        Self.stripLeadingZero(mantissa) + String(Self.exponentGlyph) + String(exponent)
+    }
+
+    private func mantissaString(_ value: Double, exponent: Int) -> String {
         let mantissa = Self.scaled(value, byPowerOfTen: -exponent)
-        let mantissaText: String
         switch mode.decimals {
         case .fixed(let places):
-            mantissaText = String(format: "%.\(places)f", mantissa)
+            return String(format: "%.\(places)f", mantissa)
         case .float:
             let integerDigits = Swift.max(1, Self.decimalExponent(of: mantissa) + 1)
             let places = Swift.max(0, Self.significantDigits - integerDigits)
-            mantissaText = Self.trimTrailingZeros(String(format: "%.\(places)f", mantissa))
+            return Self.trimTrailingZeros(String(format: "%.\(places)f", mantissa))
         }
-        return Self.stripLeadingZero(mantissaText) + String(Self.exponentGlyph) + String(exponent)
     }
 
     // MARK: - Numeric helpers
@@ -127,7 +143,7 @@ public struct DisplayFormatter: Sendable {
     static func decimalExponent(of value: Double) -> Int {
         guard value != 0, value.isFinite else { return 0 }
         let magnitude = Swift.abs(value)
-        var exponent = Int(Foundation.log10(magnitude).rounded(.down))
+        var exponent = Int(exactly: Foundation.log10(magnitude).rounded(.down)) ?? 0
         if scaled(magnitude, byPowerOfTen: -exponent) >= 10 { exponent += 1 }
         if scaled(magnitude, byPowerOfTen: -exponent) < 1 { exponent -= 1 }
         return exponent
@@ -135,9 +151,13 @@ public struct DisplayFormatter: Sendable {
 
     /// Multiplies by a power of ten in two steps for large exponents, so `1e-320 * 1e320`
     /// does not pass through an infinite or denormal intermediate.
+    ///
+    /// A negative power divides by the positive one: `10^11` is an exact `Double` and `10^-11` is
+    /// not, so multiplying by the latter would put `1E11` just under 1.
     static func scaled(_ value: Double, byPowerOfTen power: Int) -> Double {
         if power > 300 { return value * Foundation.pow(10.0, 300) * Foundation.pow(10.0, Double(power - 300)) }
-        if power < -300 { return value * Foundation.pow(10.0, -300) * Foundation.pow(10.0, Double(power + 300)) }
+        if power < -300 { return value / Foundation.pow(10.0, 300) / Foundation.pow(10.0, Double(-power - 300)) }
+        if power < 0 { return value / Foundation.pow(10.0, Double(-power)) }
         return value * Foundation.pow(10.0, Double(power))
     }
 

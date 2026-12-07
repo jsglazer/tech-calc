@@ -180,7 +180,10 @@ extension Evaluator {
     /// `count` draws from `draw`, with the list-length cap applied before any drawing happens.
     private func repeated(_ count: Int, _ draw: () throws -> Double) throws -> [Double] {
         guard count >= 1, count <= TILimits.maxListLength else { throw TIError.invalidDimension }
-        return try (0..<count).map { _ in try draw() }
+        return try (0..<count).map { _ in
+            try cancellation?.check()
+            return try draw()
+        }
     }
 
     // MARK: - STAT CALC and STAT TESTS (publish their results, then answer Done)

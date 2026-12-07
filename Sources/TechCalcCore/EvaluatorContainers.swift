@@ -71,7 +71,7 @@ extension Evaluator {
             try context.setValue(try value.asComplex, for: name)
 
         case .randomSeed:
-            random.reseed(UInt64(bitPattern: Int64(try value.asInteger)))
+            random.reseed(UInt64(bitPattern: Int64(truncatingIfNeeded: try value.asInteger)))
 
         case .list(let name):
             context.lists[name] = try listValue(value)
@@ -113,7 +113,10 @@ extension Evaluator {
     /// `{r,c}→dim([A])`: keeps the elements in row-major order, padding with zeros and
     /// truncating as needed, exactly as resizing a list does.
     private func reshaped(_ matrix: TIMatrix?, rows: Int, columns: Int) throws -> TIMatrix {
-        var values = [Complex](repeating: .zero, count: Swift.max(0, rows * columns))
+        // Checked before the multiplication and the allocation, either of which would trap.
+        let allowed = 1...TILimits.maxMatrixDimension
+        guard allowed.contains(rows), allowed.contains(columns) else { throw TIError.invalidDimension }
+        var values = [Complex](repeating: .zero, count: rows * columns)
         if let matrix {
             for row in 0..<Swift.min(rows, matrix.rows) {
                 for column in 0..<Swift.min(columns, matrix.columns) {
@@ -230,8 +233,8 @@ extension Evaluator {
 
     private func scalarOperation(_ op: BinaryOperator, _ a: Complex, _ b: Complex) throws -> Complex {
         switch op {
-        case .add: a + b
-        case .subtract: a - b
+        case .add: TIRange.sum(a, b)
+        case .subtract: TIRange.sum(a, -b)
         case .multiply: a * b
         case .divide: try a / b
         case .power: try Complex.pow(a, b)
@@ -453,9 +456,8 @@ extension Evaluator {
         guard step != 0, step.isFinite, start.isFinite, end.isFinite else { throw TIError.domain }
 
         let span = (end - start) / step
-        guard span >= 0 else { throw TIError.invalidDimension }
-        let count = Int(span.rounded(.down)) + 1
-        guard count <= TILimits.maxListLength else { throw TIError.invalidDimension }
+        guard span >= 0, span < Double(TILimits.maxListLength) else { throw TIError.invalidDimension }
+        let count = try span.rounded(.down).checkedInteger(orThrow: .invalidDimension) + 1
 
         var values: [Complex] = []
         values.reserveCapacity(count)

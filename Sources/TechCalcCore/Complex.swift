@@ -67,7 +67,7 @@ public struct Complex: Equatable, Hashable, Sendable, Codable {
     public static func exp(_ z: Complex) -> Complex {
         if z.isReal { return Complex(Foundation.exp(z.re)) }
         let m = Foundation.exp(z.re)
-        return Complex(m * Foundation.cos(z.im), m * Foundation.sin(z.im))
+        return Complex(m * TIRange.cos(z.im), m * TIRange.sin(z.im))
     }
 
     public static func sqrt(_ z: Complex) -> Complex {
@@ -91,31 +91,50 @@ public struct Complex: Equatable, Hashable, Sendable, Codable {
             if a.re > 0 || b.re == b.re.rounded() {
                 return Complex(Foundation.pow(a.re, b.re))
             }
-            // Negative base with a fractional exponent: odd roots stay real on the TI.
-            let inverse = 1 / b.re
-            if inverse.isFinite, inverse == inverse.rounded(), Int(inverse) % 2 != 0 {
-                return Complex(-Foundation.pow(-a.re, b.re))
+            // Negative base with a fractional exponent: `p/q` with an odd `q` stays real on the
+            // TI, and the result is negative exactly when `p` is odd too.
+            if let numeratorIsOdd = oddRootNumeratorIsOdd(b.re) {
+                let magnitude = Foundation.pow(-a.re, b.re)
+                return Complex(numeratorIsOdd ? -magnitude : magnitude)
             }
         }
         return exp(try log(a) * b)
     }
 
+    /// For an exponent that is a fraction `p/q` in lowest terms with odd `q`, whether `p` is odd;
+    /// `nil` for every other exponent.
+    private static func oddRootNumeratorIsOdd(_ exponent: Double) -> Bool? {
+        // `reconstruct` accepts near misses, which is right for `▸Frac` but not here: `.3333333333`
+        // is not a third. The fraction has to reproduce the exponent to within rounding.
+        if let rational = Rational.reconstruct(exponent) {
+            let quotient = Double(rational.numerator) / Double(rational.denominator)
+            if Swift.abs(quotient - exponent) <= 2 * exponent.ulp {
+                return rational.denominator % 2 != 0 ? rational.numerator % 2 != 0 : nil
+            }
+        }
+        // `1/q` with `q` past the reconstruction's denominator cap.
+        let inverse = 1 / exponent
+        guard inverse.isFinite, inverse == inverse.rounded(),
+              inverse.truncatingRemainder(dividingBy: 2) != 0 else { return nil }
+        return true
+    }
+
     // MARK: - Trigonometry (arguments are always radians here; angle mode is applied above)
 
     public static func sin(_ z: Complex) -> Complex {
-        if z.isReal { return Complex(Foundation.sin(z.re)) }
+        if z.isReal { return Complex(TIRange.sin(z.re)) }
         return Complex(Foundation.sin(z.re) * Foundation.cosh(z.im),
                        Foundation.cos(z.re) * Foundation.sinh(z.im))
     }
 
     public static func cos(_ z: Complex) -> Complex {
-        if z.isReal { return Complex(Foundation.cos(z.re)) }
+        if z.isReal { return Complex(TIRange.cos(z.re)) }
         return Complex(Foundation.cos(z.re) * Foundation.cosh(z.im),
                        -Foundation.sin(z.re) * Foundation.sinh(z.im))
     }
 
     public static func tan(_ z: Complex) throws -> Complex {
-        if z.isReal { return Complex(Foundation.tan(z.re)) }
+        if z.isReal { return Complex(TIRange.tan(z.re)) }
         return try sin(z) / cos(z)
     }
 

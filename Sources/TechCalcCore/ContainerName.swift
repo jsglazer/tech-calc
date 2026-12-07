@@ -45,7 +45,7 @@ public enum ListName: Equatable, Hashable, Sendable, Codable {
         let rest = String(characters)
         if first == ContainerSyntax.namedListPrefix {
             self.init(name: rest)
-        } else if first == ContainerSyntax.numberedListPrefix, let number = Int(rest) {
+        } else if first == ContainerSyntax.numberedListPrefix, let number = Int(rest, radix: 10) {
             self.init(number: number)
         } else {
             return nil

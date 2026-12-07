@@ -38,4 +38,19 @@ public final class FileStorageProvider: StorageProvider, @unchecked Sendable {
         defer { lock.unlock() }
         try data.write(to: url, options: .atomic)
     }
+
+    /// Moves the document to `state.json.bad`, or to the first free `state.json.bad2`, `bad3`, …
+    /// so an earlier backup is never replaced.
+    public func setAsideUnreadableDocument() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        var backup = url.appendingPathExtension("bad")
+        var number = 2
+        while FileManager.default.fileExists(atPath: backup.path) {
+            backup = url.appendingPathExtension("bad\(number)")
+            number += 1
+        }
+        try FileManager.default.moveItem(at: url, to: backup)
+    }
 }

@@ -119,8 +119,15 @@ public struct CalculatorScreen: View {
         #endif
     }
 
-    @ViewBuilder
+    /// The editors write to the calculator, so they wait while a line is being evaluated. The
+    /// calculator pane stays live: that is where the evaluation is stopped.
     private func destination(for screen: Screen) -> some View {
+        content(for: screen)
+            .disabled(model.isEvaluating && screen != .calculator)
+    }
+
+    @ViewBuilder
+    private func content(for screen: Screen) -> some View {
         switch screen {
         case .calculator: CalculatorPane(model: model)
         case .lists: ListEditorScreen(model: model)
@@ -141,6 +148,7 @@ struct CalculatorPane: View {
         VStack(spacing: 0) {
             HistoryPane(model: model)
             Divider()
+            StorageNotice(model: model)
             EntryLine(model: model)
             KeypadView(model: model)
         }
@@ -253,6 +261,51 @@ struct HistoryPane: View {
     }
 }
 
+/// A problem saving or loading the calculator, shown until it is fixed or dismissed.
+struct StorageNotice: View {
+    let model: CalculatorModel
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        if let notice = model.storageNotice {
+            HStack(spacing: 8) {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(palette.errorText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Dismiss") { model.dismissStorageNotice() }
+                    .font(.caption)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(palette.display)
+        }
+    }
+}
+
+/// The way out of a long evaluation. It waits a moment before appearing, so an ordinary line,
+/// which finishes within a frame, does not make it flash.
+struct StopButton: View {
+    let model: CalculatorModel
+    @State private var isVisible = false
+
+    var body: some View {
+        ZStack {
+            Color.clear.frame(width: 0, height: 0)
+            if isVisible {
+                Button("Stop") { model.cancelEvaluation() }
+                    .font(.caption)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Stop this calculation (ON or Esc)")
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            isVisible = !Task.isCancelled
+        }
+    }
+}
+
 /// The editable entry line. Typed text and keypad presses land in the same buffer.
 struct EntryLine: View {
     let model: CalculatorModel
@@ -274,6 +327,10 @@ struct EntryLine: View {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             #endif
+
+            if model.isEvaluating {
+                StopButton(model: model)
+            }
 
             // The status corner the hardware keeps in its top right: the armed latch, the INS
             // toggle, and the name of the last key pressed that this build does not implement.
