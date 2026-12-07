@@ -28,7 +28,8 @@ Graphing, TI-BASIC, Python and CAS are explicit non-goals.
 
 - **The keypad, key for key.** Five columns and ten rows, with the arrow pad spanning the right of rows 2 and 3 — every key in its printed position, its `2nd` and `ALPHA` faces silkscreened above it as the case prints them. A key carries three *faces*, each a label plus an effect, so a key can type, edit, move the caret or open a screen: `mode` and `2nd QUIT` move between `MODE` and the home screen, `stat` and `2nd LIST` open the list editor, `2nd MATRIX` the matrix editor, `2nd DISTR` the stat tests, `apps` the TVM solver. The arrows walk the entry line and the entry history; `2nd INS` flips the buffer to overwrite. The `ALPHA` letters run `A`–`Z` then `θ` in the order the case prints them, taken from the evaluator's own variable names so the keypad cannot offer a name the evaluator would reject.
 
-  Faces the TI prints that this build has no feature for — the whole graphing row, `math`, `prgm`, `vars`, `on`/`off`, `link`, `angle`, `draw`, `test`, `rcl`, `mem`, `catalog`, `solve`, and the sequence variables `u`/`v`/`w` — are drawn in their true positions and dimmed rather than dropped, so the layout matches the hardware without inventing behaviour. Pressing one names itself and does nothing.
+  Faces the TI prints that this build has no feature for — the whole graphing row, `math`, `prgm`, `vars`, `off`, `link`, `angle`, `draw`, `test`, `rcl`, `mem`, `catalog`, `solve`, and the sequence variables `u`/`v`/`w` — are drawn in their true positions and dimmed rather than dropped, so the layout matches the hardware without inventing behaviour. Pressing one names itself and does nothing.
+- **Long calculations can be stopped.** A line is evaluated off the main thread, so the app stays responsive; `on`, Esc or the Stop button ends it with `ERR:BREAK`.
 - **One screen list.** On macOS the screens sit in a sidebar. On iPhone they sit in a navigation stack that opens straight onto the calculator, with the screen list one Back tap away; the keypad's menu keys move between screens on both.
 - **Two skins.** System, Light, or Cyan Dark — cyan on black — chosen in `MODE ▸ Theme`. The views read a palette from the environment rather than naming colours, so the two skins differ in exactly one file. The choice is stored beside the document, not inside it, so a saved calculator stays portable.
 - **Typeset results.** Fractions are built up, radicals are stroked, exponents and subscripts are set at script size, and matrices are bracketed and column-aligned — drawn by a recursive SwiftUI view over the evaluator's own AST. There is no web view and no third-party typesetting library, and the geometry is computed in `TechCalcCore` as pure values, so a layout is asserted in a test rather than by looking at it.
@@ -44,7 +45,7 @@ Graphing, TI-BASIC, Python and CAS are explicit non-goals.
 - **`MODE`:** DEG/RAD, NORMAL/SCI/ENG, FLOAT and fixed 0–9, the complex modes, and answer as auto/decimal/fraction. `▸Frac` reconstructs a rational up to denominator 9999.
 - **`Ans`, `STO▸`, variables `A`–`Z` and `θ`**, and `STO▸rand` to reseed.
 - **History** of up to 500 entry/result pairs, selectable, with tap-to-reinsert and `2ND ENTRY` recall.
-- **Error parity.** Errors carry TI names — `ERR:SYNTAX`, `ERR:DOMAIN`, `ERR:DIVIDE BY 0`, `ERR:NONREAL ANS`, and the rest — because getting the *right* error is part of matching the calculator.
+- **Error parity.** Errors carry TI names — `ERR:SYNTAX`, `ERR:DOMAIN`, `ERR:DIVIDE BY 0`, `ERR:NONREAL ANS`, `ERR:OVERFLOW`, and the rest — because getting the *right* error is part of matching the calculator. A literal or a result at 1E100 or beyond overflows, at the operation that went out of range.
 
 ### The function set
 
@@ -62,7 +63,7 @@ Requires macOS 14 or later (iOS 17 for the iOS target, which compiles and launch
 git clone https://github.com/jsglazer/tech-calc.git
 cd tech-calc
 xcodegen generate
-xcodebuild -project TechCalc.xcodeproj -scheme TechCalcMac -configuration Release build
+xcodebuild -project TechCalc.xcodeproj -scheme TechCalc -configuration Release build
 ```
 
 ## Architecture
@@ -73,6 +74,7 @@ Sources/TechCalcUI     shared SwiftUI, platform differences behind #if os(...)
 Sources/TechCalcMac    macOS shell (the v1 ship target)
 Sources/TechCalcIOS    iOS shell
 Tests/TechCalcCoreTests
+Tests/TechCalcUITests  the view model and the file-backed store
 ```
 
 `TechCalcCore` imports nothing but `Foundation`. It has no SwiftUI, AppKit, UIKit or WebKit; no JavaScript engine; no Accelerate, vDSP, BLAS or LAPACK; and no external package dependencies at all. It reads no clock, opens no file and touches no user defaults — persistence crosses the boundary as an injected `StorageProvider`, and randomness as an injected seeded `RandomSource`, so a run is exactly reproducible.
@@ -83,12 +85,12 @@ A few load-bearing decisions:
 - **One `FunctionCatalog`** declares every supported function once — name, arity, argument labels, menu path, keypad token. The tokenizer, the parser, the menus and the keypad all read it, so a function's spelling exists in exactly one place.
 - **One `KeypadLayout`** declares the hardware: each key's position, its three printed faces, and what each face does. The core names a destination, not a view, so no function name or screen is spelled in the keypad's SwiftUI — that file only draws what the layout describes, and the layout is asserted in tests rather than judged against the photograph it was read from.
 - **One `TIValue`** crosses the evaluator, and complex arithmetic is unconditional.
-- **`Double` throughout**, with parity achieved at the display layer: results round to 10 significant digits and the formatter honours the notation and decimal settings. The TI's 14-digit BCD representation is not reproduced.
-- **Every iterative routine is step-limited** — Romberg integration caps at 20 refinement levels, summation at a million terms, the distribution inverses and the `I%` / `irr(` root-finds at 200 — and throws `ERR:ITERATIONS` rather than spinning.
+- **`Double` throughout**, with parity achieved at the display layer: results round to 10 significant digits and the formatter honours the notation and decimal settings. The TI's 14-digit BCD representation is not reproduced, but the residue that binary rounding leaves when a sum cancels or a sine crosses zero is removed, so `sin(π)` and `√(2)²-2` are `0`.
+- **Every iterative routine is step-limited** — Romberg integration caps at 20 refinement levels, summation at a million terms, the distribution inverses and the `I%` / `irr(` root-finds at 200 — and throws `ERR:ITERATIONS` rather than spinning. `binomcdf(` and `randBin(` take at most a million trials, and a line nested more than 256 levels deep, or chaining about 1,000 terms, is `ERR:MEMORY`.
 - **One solver per job.** Every distribution inverse routes through a single bracketed bisection-with-Newton; `I%` and `irr(` share a single bisection-with-secant. There is one convergence policy to audit, not one per function.
 - **No statistical or financial arithmetic in a view.** Every test, interval, regression and TVM solve is a pure function over an input struct; the form screens and the typed command form are two callers of it, and a mechanical test reads the SwiftUI sources to keep it that way.
 - **Typeset geometry is computed in the core.** `TypesetLayout` turns an AST into positioned boxes — widths, ascents, baseline shifts — and the SwiftUI view only draws them. A layout that can only be checked by looking at it would be a layout that should have been a pure function first.
-- **One versioned document.** `state.json` carries the mode, `A`–`Z`, `Ans`, the lists, the matrices, the history and the TVM solver's fields, written atomically through the injected provider and migrated on read. Solver *inputs* persist because they are a document the user fills in and comes back to; computed statistics results do not.
+- **One versioned document.** `state.json` carries the mode, `A`–`Z`, `Ans`, the lists, the matrices, the history and the TVM solver's fields, written atomically through the injected provider and migrated on read. A document that cannot be read is kept as `state.json.bad` before a new one is started, and a failed save is shown above the entry line. Solver *inputs* persist because they are a document the user fills in and comes back to; computed statistics results do not.
 - **1-based indexing** at the TI syntax layer, with the conversion to Swift's 0-based indices confined to a single accessor per container type.
 
 ## Tests
@@ -97,7 +99,7 @@ A few load-bearing decisions:
 swift test
 ```
 
-320 tests across 29 suites, all headless, all deterministic: parser precedence and syntax, the keypad modifier state machine, the keypad layout — every grid cell filled exactly once, the `ALPHA` letters in printed order, each `2nd` face on the right key, and the inert faces present rather than missing — scalar evaluation and error parity, display formatting, persistence roundtrips, seeded randomness, iterative numerics, 1-based indexing, list and matrix operations, the statistics and finance engines, number bases, a walk of the entire function catalog, the AST-to-LaTeX serializer as a pure string transform, the typeset layout's geometry, the stat-test forms against the procedures they call, the TVM solver form, and mechanical checks that the core's source contains none of the banned imports or unseeded randomness and that no statistical or financial logic has leaked into a SwiftUI view.
+347 tests across 31 suites, all headless, all deterministic: parser precedence and syntax, the keypad modifier state machine, the keypad layout — every grid cell filled exactly once, the `ALPHA` letters in printed order, each `2nd` face on the right key, and the inert faces present rather than missing — scalar evaluation and error parity, display formatting, persistence roundtrips, seeded randomness, iterative numerics, 1-based indexing, list and matrix operations, the statistics and finance engines, number bases, a walk of the entire function catalog, the AST-to-LaTeX serializer as a pure string transform, the typeset layout's geometry, the stat-test forms against the procedures they call, the TVM solver form, the view model's background evaluation and storage failures, and mechanical checks that the core's source contains none of the banned imports, unseeded randomness or unchecked integer conversions and that no statistical or financial logic has leaked into a SwiftUI view.
 
 Inside that run is a 164-case TI-84 benchmark suite. **No expected value in it was produced by running tech-calc**: each entry carries a provenance naming R 4.5.3 (`stats::pnorm`, `stats::lm`, `stats::t.test`, `stats::uniroot`, …), the TI-84 Plus CE guidebook's documented rule evaluated in R, or a recorded developer decision — and the runner fails the build on a fixture that has no provenance or that names the code under test. The suite is regenerated by `~/.claude/scripts/techcalc-fixtures.R` rather than kept as a frozen blob.
 
