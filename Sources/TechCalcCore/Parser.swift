@@ -42,6 +42,23 @@ public struct Parser: Sendable {
         return ParseResult(expression: expression, autoClosedParentheses: parser.autoClosedParentheses, depth: parser.depth)
     }
 
+    /// What ENTER on a blank line runs after `source`: its last operation applied to the answer.
+    ///
+    /// `2+2` repeats as `Ans+2`, and `2+3*4` as `Ans+3*4`, because `+` is the operation that ran
+    /// last. A line that already uses `Ans`, stores its result, or does not end in an arithmetic
+    /// operation is simply run again, as the hardware does.
+    static func repeatedInput(for source: String) -> String {
+        guard let (tokens, offsets) = try? Tokenizer().tokenizeWithOffsets(source),
+              !tokens.contains(.ans) else { return source }
+        var parser = ParserState(tokens: tokens)
+        guard (try? parser.parseLine()) != nil, let split = parser.lastOperation else { return source }
+
+        let operation = String(Array(source)[offsets[split]...])
+        // Implicit multiplication has no operator to carry over, so `2X` repeats as `Ans*X`.
+        if case .binaryOperator = tokens[split] { return Tokenizer.answerSpelling + operation }
+        return Tokenizer.answerSpelling + "*" + operation
+    }
+
     public func parse() throws -> ParseResult {
         var parser = ParserState(tokens: tokens)
         let expression = try parser.parseLine()
@@ -57,6 +74,9 @@ private struct ParserState {
     private var nesting = 0
     /// Tree depth of the expression most recently returned.
     private(set) var depth = 0
+    /// Where the arithmetic operation at the root of the line begins: its operator, or the right
+    /// operand when the multiplication is implicit. `nil` when the root is anything else.
+    private(set) var lastOperation: Int?
 
     init(tokens: [Token]) {
         self.tokens = tokens
@@ -74,6 +94,7 @@ private struct ParserState {
         if case .store = current {
             advance()
             expression = .store(expression, try parseStoreTarget())
+            lastOperation = nil
         }
 
         guard position == tokens.count else { throw TIError.syntax }
@@ -220,6 +241,8 @@ private struct ParserState {
             // Each pass wraps `left` in one more node, over a right-hand side that leaves its own
             // depth in `depth`. A postfix mark has no right-hand side, hence the reset.
             depth = 0
+            let start = position
+            var operation: Int?
             switch token {
             case .binaryOperator(let op):
                 let power = op.bindingPower
@@ -229,6 +252,7 @@ private struct ParserState {
                     minimumBindingPower: op.isRightAssociative ? power : power + 1
                 )
                 left = .binary(op, left, right)
+                operation = op.isRelational ? nil : start
 
             case .infixFunction(let id):
                 let power = bindingPower(forInfix: id)
@@ -246,6 +270,8 @@ private struct ParserState {
                 if BindingPower.displayConversion < minimumBindingPower { break loop }
                 advance()
                 left = .displayConversion(id, left)
+                // Presentation only: the operation underneath is still the last one.
+                operation = lastOperation
 
             case .leftParenthesis where isIndexable(left):
                 // `L1(2)` and `[A](1,2)` are element access, not a product with a parenthesis.
@@ -273,7 +299,9 @@ private struct ParserState {
                     minimumBindingPower: BindingPower.implicitMultiplication + 1
                 )
                 left = .binary(.multiply, left, right)
+                operation = start
             }
+            if nesting == 1 { lastOperation = operation }
             leftDepth = Swift.max(leftDepth, depth) + 1
             guard leftDepth <= ParserLimits.maximumDepth else { throw TIError.memory }
         }

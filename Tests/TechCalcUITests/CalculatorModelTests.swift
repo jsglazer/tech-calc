@@ -31,6 +31,30 @@ struct CalculatorModelTests {
         #expect(try DocumentStore(provider: provider).load().variables["A"] == Complex(4))
     }
 
+    @Test("ENTER on a blank line applies the last calculation again")
+    func blankEnterRepeats() async {
+        let model = model()
+        model.submit()
+        #expect(model.entries.isEmpty && !model.isEvaluating)
+
+        await enter("2+2", in: model)
+        await enter("", in: model)
+        await enter("", in: model)
+        #expect(model.entries.map(\.display) == ["4", "6", "8"])
+        #expect(model.entries.last?.input == "Ans+2")
+    }
+
+    @Test("Typing goes in at the caret, and an operator on a blank line continues from Ans")
+    func typingAtTheCaret() {
+        let model = model()
+        model.type("*")
+        model.type("3")
+        model.move(.left)
+        model.type("2")
+        #expect(model.textBeforeCaret == "Ans*2")
+        #expect(model.textAfterCaret == "3")
+    }
+
     @Test("The ON key stops a long evaluation with ERR:BREAK", .timeLimit(.minutes(1)))
     func onKeyBreaks() async throws {
         let model = model()

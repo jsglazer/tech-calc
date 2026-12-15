@@ -69,9 +69,15 @@ public struct Tokenizer: Sendable {
     }
 
     public func tokenize(_ source: String) throws -> [Token] {
+        try tokenizeWithOffsets(source).tokens
+    }
+
+    /// The tokens, and the character offset in `source` at which each one starts.
+    func tokenizeWithOffsets(_ source: String) throws -> (tokens: [Token], offsets: [Int]) {
         let characters = Array(source)
         var index = 0
         var tokens: [Token] = []
+        var offsets: [Int] = []
 
         while index < characters.count {
             let character = characters[index]
@@ -80,6 +86,9 @@ public struct Tokenizer: Sendable {
                 index += 1
                 continue
             }
+
+            // Every pass from here on appends exactly one token or throws.
+            offsets.append(index)
 
             // The name scan runs before the number scan because several TI command names begin
             // with a digit — `2-SampTTest`, `1-Var Stats` — and would otherwise lex as a number
@@ -142,7 +151,7 @@ public struct Tokenizer: Sendable {
             throw TIError.syntax
         }
 
-        return tokens
+        return (tokens, offsets)
     }
 
     // MARK: - Scanners

@@ -114,9 +114,19 @@ public final class CalculatorModel {
 
     // MARK: - Input
 
+    /// Inserts at the caret. An operator on a blank line continues from the last result, as the
+    /// hardware does, instead of requiring it to be retyped.
     public func type(_ text: String) {
+        if buffer.text.isEmpty, Tokenizer.isBinaryOperatorSpelling(text) {
+            buffer.insert(Tokenizer.answerSpelling)
+        }
         buffer.insert(text)
+        recallIndex = -1
     }
+
+    /// The entry line either side of the caret, for a view that draws the caret itself.
+    public var textBeforeCaret: String { String(buffer.text.prefix(buffer.cursor)) }
+    public var textAfterCaret: String { String(buffer.text.dropFirst(buffer.cursor)) }
 
     public func setEntryText(_ text: String) {
         // Typing an operator onto a blank line continues from the last result exactly as pressing
@@ -137,13 +147,7 @@ public final class CalculatorModel {
         unavailableKeyLabel = nil
         switch face.effect {
         case .insert(let token):
-            // Pressing an operator on a blank line continues from the last result, as the
-            // hardware does, instead of requiring it to be retyped.
-            if buffer.text.isEmpty, Tokenizer.isBinaryOperatorSpelling(token) {
-                buffer.insert(Tokenizer.answerSpelling)
-            }
-            buffer.insert(token)
-            recallIndex = -1
+            type(token)
         case .delete:
             // DEL removes under the caret; at the end of the line there is nothing under it, so
             // it falls back to a backspace, which is what the hardware feels like there.
@@ -198,9 +202,10 @@ public final class CalculatorModel {
 
     /// ENTER. The line is evaluated off the main actor, so a long one leaves the app responsive
     /// and can be stopped. Pressed during an evaluation it does nothing, and the line stays put.
+    /// On a blank line it applies the last calculation again, so `2+2` keeps adding 2.
     public func submit() {
-        let input = buffer.text
-        guard !input.isEmpty, !isEvaluating else { return }
+        guard !isEvaluating,
+              let input = buffer.text.isEmpty ? calculator.repeatedInput : buffer.text else { return }
         buffer.clear()
         keypad.clear()
         recallIndex = -1

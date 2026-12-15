@@ -18,6 +18,13 @@ public enum BinaryOperator: String, Equatable, Hashable, Sendable {
 
     /// `^` is right-associative (2^3^2 is 2^(3^2)); everything else groups left to right.
     var isRightAssociative: Bool { self == .power }
+
+    var isRelational: Bool {
+        switch self {
+        case .equal, .notEqual, .less, .lessEqual, .greater, .greaterEqual: true
+        case .add, .subtract, .multiply, .divide, .power: false
+        }
+    }
 }
 
 /// Binding powers for the constructs that are not simple binary operators.

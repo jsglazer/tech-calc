@@ -58,6 +58,13 @@ public struct Calculator: Sendable {
         }
     }
 
+    /// The line ENTER runs when nothing has been typed, or `nil` with no history to repeat. A line
+    /// that failed left no answer to build on, so it is retried as it stands.
+    public var repeatedInput: String? {
+        guard let last = history.entries.last else { return nil }
+        return last.isError ? last.input : Parser.repeatedInput(for: last.input)
+    }
+
     /// Evaluates without recording, for callers that only want the value (`MODE` previews, tests).
     public mutating func evaluate(
         _ input: String, cancellation: EvaluationCancellation? = nil

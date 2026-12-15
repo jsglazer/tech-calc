@@ -132,15 +132,17 @@ private struct KeyCell: View {
                 .padding(.horizontal, 2)
                 .frame(maxWidth: .infinity, minHeight: height)
                 .foregroundStyle(foreground)
-                .background(fill, in: RoundedRectangle(cornerRadius: 5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(isLatched ? palette.latchHighlight : palette.keyBorder,
-                                      lineWidth: isLatched ? 1.6 : 0.7)
-                )
-                .opacity(isInert ? 0.55 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FlashingKeyStyle(
+            shape: RoundedRectangle(cornerRadius: 5), fill: fill, flash: palette.latchHighlight
+        ))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(isLatched ? palette.latchHighlight : palette.keyBorder,
+                              lineWidth: isLatched ? 1.6 : 0.7)
+                .allowsHitTesting(false)
+        )
+        .opacity(isInert ? 0.55 : 1)
         .help(helpText)
         .accessibilityLabel(Text(key.face(on: layer)?.label ?? key.id))
     }
@@ -189,6 +191,28 @@ private struct KeyCell: View {
     }
 }
 
+/// Lights a key's background the instant it is pressed and fades it out on release, so even a
+/// quick tap leaves a visible flash.
+private struct FlashingKeyStyle<KeyShape: Shape>: ButtonStyle {
+    let shape: KeyShape
+    let fill: Color
+    let flash: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                ZStack {
+                    shape.fill(fill)
+                    shape.fill(flash)
+                        .opacity(configuration.isPressed ? 0.75 : 0)
+                        .animation(configuration.isPressed ? nil : .easeOut(duration: 0.35),
+                                   value: configuration.isPressed)
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}
+
 /// The round arrow pad, drawn as one control the way the hardware is.
 private struct ArrowPad: View {
     let model: CalculatorModel
@@ -219,9 +243,8 @@ private struct ArrowPad: View {
                 .font(.system(size: 9))
                 .foregroundStyle(palette.functionKeyText)
                 .frame(width: diameter * 0.30, height: diameter * 0.30)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FlashingKeyStyle(shape: Circle(), fill: .clear, flash: palette.latchHighlight))
         .accessibilityLabel(Text(cursor.rawValue))
     }
 }

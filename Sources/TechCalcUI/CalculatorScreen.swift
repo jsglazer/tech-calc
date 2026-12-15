@@ -219,16 +219,18 @@ struct HistoryPane: View {
         ScrollViewReader { proxy in
             ScrollView {
                 column(entries)
-                    .padding(8)
+                    .padding([.horizontal, .top], 8)
             }
-            .onChange(of: entries.count) {
+            // Watches the newest row rather than the count, which stops changing once the active
+            // column is full.
+            .onChange(of: entries.last?.id, initial: true) {
                 if let last = entries.last { proxy.scrollTo(last.id, anchor: .bottom) }
             }
         }
     }
 
     private func column(_ entries: [HistoryEntry]) -> some View {
-        LazyVStack(alignment: .trailing, spacing: 10) {
+        LazyVStack(alignment: .trailing, spacing: 0) {
             ForEach(entries) { entry in
                 VStack(alignment: .trailing, spacing: 2) {
                     typeset(model.inputNode(for: entry), fallback: entry.input, size: entryFontSize)
@@ -240,6 +242,9 @@ struct HistoryPane: View {
                         .onTapGesture { model.insert(entry: entry, useResult: true) }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                // The gap belongs to the row, not the stack: `scrollTo` lines up the row's own
+                // bottom edge, so a margin outside it would be scrolled out of sight.
+                .padding(.bottom, 12)
                 .contextMenu {
                     Button("Copy as LaTeX") { model.copyToPasteboard(model.latex(for: entry)) }
                 }
@@ -313,20 +318,11 @@ struct EntryLine: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("", text: Binding(
-                get: { model.entryText },
-                set: { model.setEntryText($0) }
-            ))
-            .textFieldStyle(.plain)
-            // Was .title3 (~20pt) with 12pt padding — shrunk along with the readout, since at
-            // its old size this row alone was eating the space the taller number pad needed.
-            .font(.system(size: 15, design: .monospaced))
-            .foregroundStyle(palette.displayText)
-            .onSubmit { model.submit() }
-            #if os(iOS)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            #endif
+            editor
+                // Was .title3 (~20pt) with 12pt padding — shrunk along with the readout, since at
+                // its old size this row alone was eating the space the taller number pad needed.
+                .font(.system(size: 15, design: .monospaced))
+                .foregroundStyle(palette.displayText)
 
             if model.isEvaluating {
                 StopButton(model: model)
@@ -350,6 +346,20 @@ struct EntryLine: View {
         .background(palette.display)
     }
 
+    @ViewBuilder
+    private var editor: some View {
+        #if os(iOS)
+        KeypadEntryField(model: model)
+        #else
+        TextField("", text: Binding(
+            get: { model.entryText },
+            set: { model.setEntryText($0) }
+        ))
+        .textFieldStyle(.plain)
+        .onSubmit { model.submit() }
+        #endif
+    }
+
     private func statusChip(_ text: String) -> some View {
         Text(text)
             .font(.caption.bold())
@@ -360,3 +370,77 @@ struct EntryLine: View {
     }
 }
 
+#if os(iOS)
+/// The entry line on iPhone and iPad, where the app's own keypad is the keyboard.
+///
+/// It is drawn rather than being a `TextField`, because focusing a text field raises the system
+/// keyboard over the keypad with no way to dismiss it. A hardware keyboard still types here.
+private struct KeypadEntryField: View {
+    let model: CalculatorModel
+    @Environment(\.palette) private var palette
+    @FocusState private var isFocused: Bool
+    private static let caretID = "caret"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    Text(model.textBeforeCaret)
+                    Rectangle()
+                        .fill(palette.latchHighlight)
+                        .frame(width: 2, height: 18)
+                        .id(Self.caretID)
+                    Text(model.textAfterCaret)
+                }
+                .lineLimit(1)
+                .fixedSize()
+            }
+            .onChange(of: model.textBeforeCaret) { proxy.scrollTo(Self.caretID) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Copy") { model.copyToPasteboard(model.entryText) }
+            Button("Paste") { paste() }
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onAppear { isFocused = true }
+        .onKeyPress(phases: [.down, .repeat], action: handle)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Entry line")
+        .accessibilityValue(model.entryText)
+    }
+
+    private func handle(_ press: KeyPress) -> KeyPress.Result {
+        if press.modifiers.contains(.command) {
+            guard press.key == "v" else { return .ignored }
+            paste()
+            return .handled
+        }
+        switch press.key {
+        case .return:
+            // A held key must not run the calculation over and over.
+            if press.phase == .down { model.submit() }
+        case .delete: model.backspace()
+        case .leftArrow: model.move(.left)
+        case .rightArrow: model.move(.right)
+        case .upArrow: model.move(.up)
+        case .downArrow: model.move(.down)
+        default:
+            let isText = press.characters.unicodeScalars.allSatisfy {
+                $0.properties.generalCategory != .control && $0.properties.generalCategory != .privateUse
+            }
+            guard isText, !press.characters.isEmpty else { return .ignored }
+            model.type(press.characters)
+        }
+        return .handled
+    }
+
+    private func paste() {
+        guard let text = UIPasteboard.general.string else { return }
+        model.type(text.components(separatedBy: .newlines).joined())
+    }
+}
+#endif
