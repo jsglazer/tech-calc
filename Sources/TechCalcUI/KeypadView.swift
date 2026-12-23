@@ -10,9 +10,6 @@ struct KeypadView: View {
     let model: CalculatorModel
     @Environment(\.palette) private var palette
 
-    /// The hardware is taller than it is wide; the pad is capped so it keeps that proportion in
-    /// a wide window instead of stretching into a strip.
-    private let maximumWidth: CGFloat = 380
     private let columnSpacing: CGFloat = 5
     private let rowSpacing: CGFloat = 4
 
@@ -24,8 +21,8 @@ struct KeypadView: View {
                 KeypadRow(model: model, keys: KeypadLayout.row(row), spacing: columnSpacing)
             }
         }
-        .frame(maxWidth: maximumWidth)
-        .padding(10)
+        .frame(maxWidth: KeypadMetrics.maximumKeysWidth)
+        .padding(KeypadMetrics.casePadding)
         .frame(maxWidth: .infinity)
         .background(palette.caseFill)
     }
@@ -54,6 +51,12 @@ struct KeypadView: View {
 }
 
 enum KeypadMetrics {
+    /// The hardware is taller than it is wide; the pad is capped so it keeps that proportion in
+    /// a wide window instead of stretching into a strip.
+    static let maximumKeysWidth: CGFloat = 380
+    static let casePadding: CGFloat = 10
+    /// The full-size pad with its case: as narrow as the macOS window gets.
+    static let padWidth = maximumKeysWidth + casePadding * 2
     /// The printed strip above a key, where the 2nd and ALPHA faces live on the case.
     static let legendHeight: CGFloat = 11
     static let keyHeight: CGFloat = 27

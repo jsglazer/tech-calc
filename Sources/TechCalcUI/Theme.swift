@@ -27,6 +27,17 @@ public enum AppTheme: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    #if os(macOS)
+    /// The same choice as an AppKit appearance; `nil` follows the OS.
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .cyanDark: NSAppearance(named: .darkAqua)
+        }
+    }
+    #endif
+
     /// Whether this theme paints the cyan skin, given what the OS is currently doing.
     func isDark(systemScheme: ColorScheme) -> Bool {
         switch self {

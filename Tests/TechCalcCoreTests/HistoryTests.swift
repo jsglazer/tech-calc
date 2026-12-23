@@ -48,6 +48,13 @@ struct HistoryTests {
         #expect(calculator.history.recallableInputs == ["2+2", "1+1"])
     }
 
+    @Test("2ND ENTRY recall counts a repeated line once, but keeps a later return to it")
+    func entryRecallSkipsRepeats() {
+        var calculator = Fixture.calculator()
+        for input in ["1+1", "2+2", "1+1", "Ans+1", "Ans+1", "Ans+1"] { calculator.enter(input) }
+        #expect(calculator.history.recallableInputs == ["Ans+1", "1+1", "2+2", "1+1"])
+    }
+
     @Test("Errors are recorded as rows rather than thrown out of enter()")
     func errorsBecomeRows() {
         var calculator = Fixture.calculator()

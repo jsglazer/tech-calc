@@ -44,6 +44,30 @@ struct CalculatorModelTests {
         #expect(model.entries.last?.input == "Ans+2")
     }
 
+    @Test("Up keeps stepping back through every previous line, and down comes back")
+    func upWalksTheWholeHistory() async {
+        let model = model()
+        for line in ["1+1", "2+2", "3+3", "", ""] { await enter(line, in: model) }
+
+        var seen: [String] = []
+        for _ in 0..<5 {
+            model.move(.up)
+            // The Mac's text field echoes what it is given; that must not restart the recall.
+            model.setEntryText(model.entryText)
+            seen.append(model.entryText)
+        }
+        #expect(seen == ["Ans+3", "3+3", "2+2", "1+1", "1+1"])
+        model.move(.down)
+        #expect(model.entryText == "2+2")
+
+        // An edit starts the recall over from the newest line.
+        model.setEntryText("9")
+        model.move(.up)
+        #expect(model.entryText == "Ans+3")
+        model.move(.down)
+        #expect(model.entryText.isEmpty)
+    }
+
     @Test("Typing goes in at the caret, and an operator on a blank line continues from Ans")
     func typingAtTheCaret() {
         let model = model()

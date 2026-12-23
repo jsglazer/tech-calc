@@ -129,6 +129,9 @@ public final class CalculatorModel {
     public var textAfterCaret: String { String(buffer.text.dropFirst(buffer.cursor)) }
 
     public func setEntryText(_ text: String) {
+        // A text field also writes back text it was just given; only an edit ends a recall.
+        guard text != buffer.text else { return }
+        recallIndex = -1
         // Typing an operator onto a blank line continues from the last result exactly as pressing
         // one does — the hardware never makes you retype `Ans` just because you used the keyboard.
         if buffer.text.isEmpty, Tokenizer.isBinaryOperatorSpelling(text) {

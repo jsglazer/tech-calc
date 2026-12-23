@@ -91,8 +91,10 @@ public struct CalculatorScreen: View {
             destination(for: model.screen)
         }
         .environment(\.palette, palette)
-        .preferredColorScheme(model.theme.colorScheme)
-        .frame(minWidth: 720, minHeight: 780)
+        // Not `.preferredColorScheme`: on macOS, going back to `nil` there leaves the window in the
+        // last forced look, so System would stay dark after Cyan Dark.
+        .onChange(of: model.theme, initial: true) { NSApplication.shared.appearance = model.theme.appearance }
+        .frame(minWidth: KeypadMetrics.padWidth, minHeight: 780)
         #else
         NavigationStack(path: $path) {
             List(Screen.allCases) { item in
@@ -357,6 +359,9 @@ struct EntryLine: View {
         ))
         .textFieldStyle(.plain)
         .onSubmit { model.submit() }
+        // Left alone, a one-line field uses these to jump to either end of its text.
+        .onKeyPress(.upArrow) { model.move(.up); return .handled }
+        .onKeyPress(.downArrow) { model.move(.down); return .handled }
         #endif
     }
 

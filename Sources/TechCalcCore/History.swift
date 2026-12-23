@@ -64,9 +64,12 @@ public struct HistoryLog: Equatable, Sendable, Codable {
         return entry
     }
 
-    /// `2ND ENTRY`: previous inputs, most recent first.
+    /// `2ND ENTRY`: previous inputs, most recent first. A run of the same line counts once, so
+    /// every step of the recall shows something new even after ENTER has repeated a line.
     public var recallableInputs: [String] {
-        entries.reversed().map(\.input)
+        entries.reversed().reduce(into: []) { inputs, entry in
+            if inputs.last != entry.input { inputs.append(entry.input) }
+        }
     }
 
     public mutating func clear() {
